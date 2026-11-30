@@ -6,6 +6,7 @@ A Docker image and launcher for RunPod GPU pods. The image extends a RunPod PyTo
 
 - `Dockerfile.uv`: the image. Base `seanv507/pytorch:1.0.7-cu1300-torch2130-ubuntu2404` (CUDA 13), with uv and a venv at `/opt/.venvs/ML` on `PATH`.
 - `requirements.txt`: Python packages baked into the image.
+- `wheel/`, `.github/workflows/xgboost-wheel.yml`: build and test a CUDA wheel of the XGBoost fork (see below).
 - `run.sh`: the container `CMD`. It starts `/start.sh` (Jupyter/SSH) in the background, then runs the env-driven setup.
 - `launch.py`: creates, lists, stops and terminates pods.
 - `presets/*.yaml`: per-project pod settings and env vars. `fcn.yaml` is the FCN/FuxiCTR Criteo setup.
@@ -26,6 +27,26 @@ Test locally. With no env vars set, every setup step is skipped:
 ```bash
 docker run --rm -it --platform linux/amd64 fcn_runpod:0.1.1
 docker run --rm -it --platform linux/amd64 fcn_runpod:0.1.1 /bin/bash
+```
+
+## XGBoost wheel
+
+The **XGBoost wheel** workflow builds [seanv507/xgboost](https://github.com/seanv507/xgboost) with CUDA 13.2. It tests the wheel on the CPU, then publishes it as a GitHub Release in this repo. The same wheel runs on GPU and CPU (`device="cuda"` or `"cpu"`) on x86_64 Linux with glibc 2.28 or newer. `Dockerfile.uv` doesn't use the wheel yet; it still compiles the fork.
+
+1. Push the fork commit.
+2. On GitHub, go to Actions → XGBoost wheel → Run workflow, and enter a branch or full commit SHA. **If the tests pass, this publishes a release.**
+3. GitHub's free runners have no GPU, so test the release on a GPU machine before using it. Use the URL from the run summary:
+   ```bash
+   uv run --no-project --isolated --python 3.14 --with "xgboost @ <wheel URL>" \
+       wheel/smoke_test.py --device cuda --commit <full commit SHA>
+   ```
+
+The version includes the commit, for example `3.5.0.dev0+gff12aef2f`. Never replace a released wheel: lockfiles store its hash. To change the build without changing the fork, push a new fork commit (an empty one works).
+
+To build locally instead, lower `BUILD_JOBS` if you run out of memory:
+```bash
+docker build -f wheel/Dockerfile --build-arg XGBOOST_REF=<full commit SHA> \
+    --build-arg BUILD_JOBS=2 --output type=local,dest=dist wheel
 ```
 
 ## run.sh environment variables

@@ -1,0 +1,159 @@
+name: XGBoost wheel
+
+# Builds the CUDA wheel of the XGBoost fork (wheel/Dockerfile), tests it on the CPU and
+# publishes it as a GitHub Release. GitHub's free runners have no GPU, so also run
+# wheel/smoke_test.py --device cuda on a GPU machine before using a new wheel.
+
+on:
+  workflow_dispatch:
+    inputs:
+      xgboost_ref:
+        description: Branch or full commit SHA of seanv507/xgboost
+        required: true
+        default: cat_order_smooth
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xgboost-wheel
+  cancel-in-progress: false
+
+env:
+  XGBOOST_REPO: seanv507/xgboost
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350  # GitHub stops jobs after 360
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Resolve the branch once, so every job uses the same commit
+      - name: Resolve the commit
+        id: resolve
+        env:
+          REF: ${{ inputs.xgboost_ref }}
+        run: |
+          if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            commit=$REF
+          else
+            commit=$(git ls-remote "https://github.com/$XGBOOST_REPO.git" "refs/heads/$REF" | cut -f1)
+          fi
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::'$REF' is not a branch or full commit SHA in $XGBOOST_REPO"
+            exit 1
+          fi
+          version=$(curl -fsSL "https://raw.githubusercontent.com/$XGBOOST_REPO/$commit/python-package/xgboost/VERSION")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev$ ]]; then
+            echo "::error::expected a version like 3.5.0-dev, got '$version'"
+            exit 1
+          fi
+          tag="xgboost-${version/-dev/.dev0}-g${commit:0:9}"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Building \`$XGBOOST_REPO@$commit\` as \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Lockfiles store the wheel's hash, so a release must never be replaced.
+      # Check now rather than after a long build.
+      - name: Check the release doesn't exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq -- "$TAG" <<< "$existing"; then
+            echo "::error::release $TAG already exists"
+            exit 1
+          fi
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+
+      - name: Build the wheel
+        env:
+          COMMIT: ${{ steps.resolve.outputs.commit }}
+        run: |
+          docker build -f wheel/Dockerfile --progress plain \
+            --build-arg XGBOOST_REPO="$XGBOOST_REPO" \
+            --build-arg XGBOOST_REF="$COMMIT" \
+            --build-arg BUILD_JOBS="$(nproc)" \
+            --output type=local,dest=dist wheel
+          (cd dist && sha256sum -- *.whl | tee SHA256SUMS)
+
+      - name: Show disk space
+        if: always()
+        run: df -h /
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0  # wheels are already compressed
+
+  test-cpu:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel
+          path: dist
+      # A clean image with no GPU, CUDA toolkit or libgomp
+      - name: Install and test the wheel
+        env:
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          docker run --rm -e COMMIT \
+            -v "$PWD/dist:/dist:ro" -v "$PWD/wheel:/wheel:ro" \
+            python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 \
+            sh -euc 'pip install --no-cache-dir /dist/*.whl
+                     python /wheel/smoke_test.py --device cpu --commit "$COMMIT"'
+
+  release:
+    needs: [build, test-cpu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          {
+            echo "CUDA 13.2 build of https://github.com/$XGBOOST_REPO/commit/$COMMIT (also runs on CPU)."
+            echo
+            echo "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
+            echo "Tested on CPU only: run \`wheel/smoke_test.py --device cuda\` before using it on a GPU."
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } > ../notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file ../notes.md -- *.whl SHA256SUMS
+          # The exact URL to use in [tool.uv.sources]
+          gh release view "$TAG" --json assets --jq '.assets[].url' | tee -a "$GITHUB_STEP_SUMMARY"
