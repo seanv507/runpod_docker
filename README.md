@@ -1,11 +1,12 @@
 # runpod_docker
 
-A Docker image and launcher for RunPod GPU pods. The image extends a RunPod PyTorch base image, so Jupyter, SSH and CUDA setup work as usual. It adds a uv virtualenv with the packages in `requirements.txt`. When the container starts, `run.sh` sets up the workspace: it clones repos, installs packages and downloads datasets, all driven by pod environment variables. Presets in `presets/` describe each project's setup, and `launch.py` creates pods with the RunPod Python SDK.
+A Docker image and launcher for RunPod GPU pods. The image extends RunPod's base image, so Jupyter, SSH and CUDA setup work as usual. It adds a Python 3.14 environment with torch, polars 2, RAPIDS and the XGBoost fork, installed from a uv lockfile. When the container starts, `run.sh` sets up the workspace: it clones repos, installs packages and downloads datasets, all driven by pod environment variables. Presets in `presets/` describe each project's setup, and `launch.py` creates pods with the RunPod Python SDK.
 
 ## Files
 
-- `Dockerfile.uv`: the image. Base `seanv507/pytorch:1.0.7-cu1300-torch2130-ubuntu2404` (CUDA 13), with uv and a venv at `/opt/.venvs/ML` on `PATH`.
-- `requirements.txt`: Python packages baked into the image.
+- `Dockerfile.uv`: the image. Base `runpod/base:2.1.1-cuda1320-ubuntu2404` (CUDA 13.2), with uv and a Python 3.14 venv at `/opt/.venvs/ML` on `PATH`.
+- `image/pyproject.toml`, `image/uv.lock`: Python packages baked into the image (see below).
+- `image/gpu_check.py`: tests torch, cupy, polars and XGBoost together on the GPU.
 - `wheel/`, `.github/workflows/xgboost-wheel.yml`: build and test a CUDA wheel of the XGBoost fork (see below).
 - `run.sh`: the container `CMD`. It starts `/start.sh` (Jupyter/SSH) in the background, then runs the env-driven setup.
 - `launch.py`: creates, lists, stops and terminates pods.
@@ -15,23 +16,40 @@ A Docker image and launcher for RunPod GPU pods. The image extends a RunPod PyTo
 ## Build and push
 
 ```bash
-docker build --platform linux/amd64 -f Dockerfile.uv -t fcn_runpod:0.1.1 .
-docker tag fcn_runpod:0.1.1 seanv507/fcn_runpod:0.1.1
+docker build --platform linux/amd64 -f Dockerfile.uv -t fcn_runpod:0.2.0 .
+docker tag fcn_runpod:0.2.0 seanv507/fcn_runpod:0.2.0
 docker login
-docker push seanv507/fcn_runpod:0.1.1
+docker push seanv507/fcn_runpod:0.2.0
 ```
 
-After pushing a new tag, update `pod.image` in the preset, or pass `--image`.
+After pushing a new tag, update `pod.image` in the preset, or pass `--image`. Keep the old tags: RAPIDS nightlies can disappear from their index, and then an old image can't be rebuilt.
 
 Test locally. With no env vars set, every setup step is skipped:
 ```bash
-docker run --rm -it --platform linux/amd64 fcn_runpod:0.1.1
-docker run --rm -it --platform linux/amd64 fcn_runpod:0.1.1 /bin/bash
+docker run --rm -it --platform linux/amd64 fcn_runpod:0.2.0
+docker run --rm -it --platform linux/amd64 fcn_runpod:0.2.0 /bin/bash
+docker run --rm --gpus all fcn_runpod:0.2.0 python /app/gpu_check.py
 ```
+
+Run `python /app/gpu_check.py` on each new kind of GPU machine too. It prints the CUDA libraries it loaded. Apart from the NVIDIA driver's, they should all be under `/opt/.venvs/ML`.
+
+## Python packages
+
+`image/` is a uv project, separate from the launcher's in the repo root. Its RAPIDS settings and package versions match [criteo_boost](https://github.com/seanv507/criteo_boost). To change packages, edit `image/pyproject.toml`, then:
+```bash
+cd image
+uv lock
+uv sync --frozen --no-install-project --no-build   # optional: image/.venv, 7.8 GB
+PYTHONPATH=../wheel .venv/bin/python gpu_check.py  # test it without building the image
+```
+
+To take criteo_boost's versions, copy its `uv.lock` over `image/uv.lock` before `uv lock`. uv keeps the versions in an existing lockfile where it can.
+
+In a container, run `python`, not `uv run`. In a cloned project, `uv run` would create a second environment and download everything again.
 
 ## XGBoost wheel
 
-The **XGBoost wheel** workflow builds [seanv507/xgboost](https://github.com/seanv507/xgboost) with CUDA 13.2. It tests the wheel on the CPU, then publishes it as a GitHub Release in this repo. The same wheel runs on GPU and CPU (`device="cuda"` or `"cpu"`) on x86_64 Linux with glibc 2.28 or newer. `Dockerfile.uv` doesn't use the wheel yet; it still compiles the fork.
+The **XGBoost wheel** workflow builds [seanv507/xgboost](https://github.com/seanv507/xgboost) with CUDA 13.2. It tests the wheel on the CPU, then publishes it as a GitHub Release in this repo. The same wheel runs on GPU and CPU (`device="cuda"` or `"cpu"`) on x86_64 Linux with glibc 2.28 or newer. `image/pyproject.toml` installs it from the release URL.
 
 1. Push the fork commit.
 2. On GitHub, go to Actions → XGBoost wheel → Run workflow, and enter a branch or full commit SHA. **If the tests pass, this publishes a release.**
@@ -40,6 +58,7 @@ The **XGBoost wheel** workflow builds [seanv507/xgboost](https://github.com/sean
    uv run --no-project --isolated --python 3.14 --with "xgboost @ <wheel URL>" \
        wheel/smoke_test.py --device cuda --commit <full commit SHA>
    ```
+4. Put the new URL in `image/pyproject.toml`, run `uv lock` in `image/`, then build a new image tag.
 
 The version includes the commit, for example `3.5.0.dev0+gff12aef2f`. Never replace a released wheel: lockfiles store its hash. To change the build without changing the fork, push a new fork commit (an empty one works).
 
@@ -91,4 +110,4 @@ Presets refer to secrets as RunPod secrets, for example `GITHUB_SSH: "{{ RUNPOD_
 
 ## Adding a project
 
-Copy `presets/fcn.yaml`, then change `pod.image` and the `env` entries. If the project needs extra system or Python packages baked into the image, add them to `Dockerfile.uv` or `requirements.txt` and build a new tag.
+Copy `presets/fcn.yaml`, then change `pod.image` and the `env` entries. If the project needs extra system or Python packages baked into the image, add them to `Dockerfile.uv` or `image/pyproject.toml` (then run `uv lock`) and build a new tag.

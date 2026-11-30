@@ -1,104 +1,51 @@
-# Use Runpod PyTorch base image
-FROM seanv507/pytorch:1.0.7-cu1300-torch2130-ubuntu2404 
-# Set environment variables
-ENV PYTHONUNBUFFERED=1
+FROM ghcr.io/astral-sh/uv:0.12.2@sha256:069a51314a7bb6031777a9273205fe1b0b19e914ef418207d1338b268df641dd AS uv
 
-# Set the working directory
-WORKDIR /workspace/code
+# RunPod's base image without torch: CUDA 13.2, build tools, CMake, nginx, SSH and
+# /start.sh. Its own Python is 3.12, which is only used by the system.
+FROM runpod/base:2.1.1-cuda1320-ubuntu2404@sha256:d4afaa81a3d20a558c085493fafb30eacc60b5173c82d66f648dec3668d8789b
+SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
 
-# Install system dependencies if needed
-RUN apt-get update --yes && \
-    DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-    wget \
-    && rm -rf /var/lib/apt/lists/*
+# Comes before the base image's own uv (/bin/uv) on PATH
+COPY --from=uv /uv /uvx /usr/local/bin/
 
-# Install uv
-RUN curl -LsSf https://astral.sh/uv/install.sh | bash
-
-ENV VIRTUAL_ENV=/opt/.venvs/ML
-# Create virtual environment with uv
-ENV UV_LINK_MODE=copy
-ENV UV_PYTHON_CACHE_DIR=/opt/uv-cache/uv/python
-ENV UV_CACHE_DIR=/opt/uv-cache/
-# --system-site-packages so the venv sees the base image's torch
-RUN --mount=type=cache,target=/opt/uv-cache/uv/python \
-    uv venv  ${VIRTUAL_ENV} --seed --system-site-packages
-# --python ${PYTHON_VERSION}
-ENV PATH=${VIRTUAL_ENV}/bin:$PATH
-
-# Copy requirements file
-COPY requirements.txt /app/
-
-# Install Python dependencies with uv. The cache mount keeps downloaded
-# wheels out of the image layer.
-RUN --mount=type=cache,target=/opt/uv-cache \
-    uv pip install  -r /app/requirements.txt
-
-# Ninja (newer than apt's ninja-build)
+# Ninja, for working on the XGBoost fork (newer than apt's ninja-build)
 ARG NINJA_VERSION=1.13.2
-RUN mkdir /tmp/ninja && cd /tmp/ninja && \
-    wget -q https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-linux.zip && \
-    unzip ninja-linux.zip && \
-    install -m 755 ninja /usr/local/bin/ninja && \
-    rm -rf /tmp/ninja
+RUN wget -q -O /tmp/ninja.zip \
+        https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-linux.zip && \
+    unzip -d /usr/local/bin /tmp/ninja.zip && \
+    chmod 755 /usr/local/bin/ninja && \
+    rm /tmp/ninja.zip
 
-# Build XGBoost with CUDA from a fork branch. Cloned over HTTPS since no SSH
-# key is available at build time. No GPU is needed: CMake's default CUDA 13
-# arch list (75;80;90;100;120 + PTX) is used, so the wheel runs on any RunPod GPU.
-ARG XGBOOST_REPO=seanv507/xgboost
-ARG XGBOOST_BRANCH=cat_order_smooth
-# Invalidates the build cache whenever the branch head moves
-ADD https://api.github.com/repos/${XGBOOST_REPO}/git/refs/heads/${XGBOOST_BRANCH} /tmp/xgboost-ref.json
-# python-package bundles the prebuilt lib/libxgboost.so instead of rebuilding it
+# Keep Python and the venv under /opt: a volume mounted at /workspace would hide them
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+ENV UV_LINK_MODE=copy
+ENV VIRTUAL_ENV=/opt/.venvs/ML
+ENV PATH=${VIRTUAL_ENV}/bin:${PATH}
+
+# Install exactly what's in uv.lock, from wheels only. UV_PROJECT_ENVIRONMENT is set only
+# for this command: otherwise `uv sync` in a cloned repo would change this venv. The
+# cache mount keeps the downloads out of the image.
+COPY image/pyproject.toml image/uv.lock image/.python-version /app/image/
 RUN --mount=type=cache,target=/opt/uv-cache \
-    git clone --recursive --depth 1 --shallow-submodules --branch ${XGBOOST_BRANCH} \
-        https://github.com/${XGBOOST_REPO}.git /tmp/xgboost && \
-    cmake -B /tmp/xgboost/build -S /tmp/xgboost -DUSE_CUDA=ON -GNinja && \
-    ninja -C /tmp/xgboost/build && \
-    uv pip install /tmp/xgboost/python-package && \
-    python -c "import xgboost; assert xgboost.build_info()['USE_CUDA'], 'xgboost built without CUDA'" && \
-    python -c "import torch" && \
-    rm -rf /tmp/xgboost /tmp/xgboost-ref.json
+    cd /app/image && \
+    UV_CACHE_DIR=/opt/uv-cache UV_PROJECT_ENVIRONMENT=${VIRTUAL_ENV} \
+        uv sync --frozen --no-install-project --no-build --managed-python
 
-# Copy application files
-#COPY . /app
+# Use the CUDA libraries installed by uv. The base image also lists /usr/local/cuda/lib64
+# here, and its older copies would load first. These two are NVIDIA driver folders.
+ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64
 
-# ============================================================================
-# OPTION 1: Keep everything from base image (Jupyter, SSH, entrypoint) - DEFAULT
-# ============================================================================
-# The base image already provides everything:
-# - Entrypoint: /opt/nvidia/nvidia_entrypoint.sh (handles CUDA setup)
-# - Default CMD: /start.sh (starts Jupyter/SSH automatically based on template settings)
-# - Jupyter Notebook (starts if startJupyter=true in template)
-# - SSH access (starts if startSsh=true in template)
-#
-# Just don't override CMD - the base image handles everything!
-# CMD is not set, so base image default (/start.sh) is used
+# The build has no GPU, so this also checks that the CUDA wheel works on CPU machines.
+# On a GPU machine, run `python /app/gpu_check.py`.
+COPY wheel/smoke_test.py image/gpu_check.py /app/
+RUN uv pip check && \
+    [[ "$(command -v python)" == "${VIRTUAL_ENV}/bin/python" ]] && \
+    [[ "$(command -v pip)" == "${VIRTUAL_ENV}/bin/pip" ]] && \
+    python -m jupyter lab --version && \
+    python -c "import torch, torchvision; print(torch.__version__)" && \
+    python /app/smoke_test.py --device cpu
 
-# ============================================================================
-# OPTION 2: Override CMD but keep entrypoint and services
-# ============================================================================
-# If you want to run your own command but still have Jupyter/SSH start:
-# - Keep the entrypoint (CUDA setup still happens automatically)
-# - Use the provided run.sh script which starts /start.sh in background,
-#   then runs your application commands
-#
-# Edit run.sh to customize what runs after services start, then uncomment:
-COPY run.sh /app/run.sh
-RUN chmod +x /app/run.sh
+# run.sh starts the base image's /start.sh (Jupyter/SSH), then sets up the workspace
+COPY --chmod=755 run.sh /app/run.sh
+WORKDIR /workspace/code
 CMD ["/app/run.sh"]
-#
-# The run.sh script:
-# 1. Starts /start.sh in background (starts Jupyter/SSH)
-# 2. Waits for services to initialize
-# 3. Runs your application commands
-# 4. Waits for background processes
-
-# ============================================================================
-# OPTION 3: Override everything - no Jupyter, no SSH, just your app
-# ============================================================================
-# If you don't want any base image services, override both entrypoint and CMD:
-#
-# ENTRYPOINT []  # Clear entrypoint
-# CMD ["python", "/app/main.py"]
-

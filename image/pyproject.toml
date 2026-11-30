@@ -1,0 +1,95 @@
+# Python packages baked into the Docker image (see Dockerfile.uv). This is separate from
+# the pyproject.toml in the repo root, which is only for launch.py.
+#
+# The RAPIDS settings are copied from criteo_boost's pyproject.toml. Keep the two in step.
+
+[project]
+name = "runpod-image"
+version = "0.1.0"
+requires-python = "==3.14.*"
+dependencies = [
+    # criteo_boost
+    "altair>=6.2.2",
+    "catboost>=1.2.10",
+    "cudf-polars-cu13>=26.12.0a0,<=26.12",
+    "cupy-cuda13x>=14.1.1",
+    "huggingface-hub>=1.21.0",
+    "jupyter>=1.1.1",
+    "lightgbm>=4.6.0",
+    "pandas>=3.0.3",
+    "polars>=2",
+    "pyarrow>=24.0.0",
+    "pyyaml>=6.0.3",
+    "requests>=2.34.2",
+    "scikit-learn>=1.9.0",
+    "vl-convert-python>=1.9.0.post1",
+    "wandb>=0.31.0",
+    "wandb-workspaces>=0.4.5",
+    "xgboost",
+    "xlsxwriter>=3.2.9",
+    # FCN and FuxiCTR. FuxiCTR itself is an editable install from a git branch (see
+    # run.sh). It lists pytest as a runtime dependency.
+    "h5py>=3.16.0",
+    "numpy>=2.2.6",
+    "pytest>=9.1.1",
+    "scipy",
+    "torch>=2.15",
+    "torchvision",
+    "tqdm>=4.67.3",
+    # for the pod. Without pip here, `pip install` would use the base image's Python 3.12.
+    "jupyterlab",
+    "pip",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# RAPIDS nightly: stable cudf-polars doesn't support polars 2 yet. RAPIDS packages pin
+# each other to nightly builds, so the indirect ones are listed here (to allow their
+# pre-releases) and in [tool.uv.sources] (to get them from the nightly index).
+constraint-dependencies = [
+    # keep the CUDA toolkit no newer than the driver (13.2)
+    "cuda-toolkit==13.2.*",
+    "cudf-streaming-cu13>=26.12.0a0,<=26.12",
+    "kvikio-cu13>=26.12.0a0,<=26.12",
+    "libcudf-cu13>=26.12.0a0,<=26.12",
+    "libcudf-streaming-cu13>=26.12.0a0,<=26.12",
+    "libkvikio-cu13>=26.12.0a0,<=26.12",
+    "librapidsmpf-cu13>=26.12.0a0,<=26.12",
+    "librmm-cu13>=26.12.0a0,<=26.12",
+    "pylibcudf-cu13>=26.12.0a0,<=26.12",
+    "rapidsmpf-cu13>=26.12.0a0,<=26.12",
+    "rmm-cu13>=26.12.0a0,<=26.12",
+    "libucxx-cu13>=0.0.0a0",
+    "ucxx-cu13>=0.0.0a0",
+]
+
+# Both indexes are explicit, so everything else comes from PyPI
+[[tool.uv.index]]
+name = "rapids-nightly"
+url = "https://pypi.anaconda.org/rapidsai-wheels-nightly/simple"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu132" }
+torchvision = { index = "pytorch-cu132" }
+# The fork's CUDA wheel, which also runs on the CPU (see "XGBoost wheel" in README.md)
+xgboost = { url = "https://github.com/seanv507/runpod_docker/releases/download/xgboost-3.5.0.dev0-gff12aef2f/xgboost-3.5.0.dev0%2Bgff12aef2f-py3-none-manylinux_2_28_x86_64.whl" }
+cudf-polars-cu13 = { index = "rapids-nightly" }
+cudf-streaming-cu13 = { index = "rapids-nightly" }
+kvikio-cu13 = { index = "rapids-nightly" }
+libcudf-cu13 = { index = "rapids-nightly" }
+libcudf-streaming-cu13 = { index = "rapids-nightly" }
+libkvikio-cu13 = { index = "rapids-nightly" }
+librapidsmpf-cu13 = { index = "rapids-nightly" }
+librmm-cu13 = { index = "rapids-nightly" }
+libucxx-cu13 = { index = "rapids-nightly" }
+pylibcudf-cu13 = { index = "rapids-nightly" }
+rapidsmpf-cu13 = { index = "rapids-nightly" }
+rmm-cu13 = { index = "rapids-nightly" }
+ucxx-cu13 = { index = "rapids-nightly" }

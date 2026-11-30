@@ -1,4 +1,8 @@
-# Only requirements.txt and run.sh are needed in the build context
+# Only the files that Dockerfile.uv copies
 *
-!requirements.txt
+!image/pyproject.toml
+!image/uv.lock
+!image/.python-version
+!image/gpu_check.py
+!wheel/smoke_test.py
 !run.sh
