@@ -1,0 +1,21 @@
+# criteo_boost (XGBoost on Criteo) on a CPU pod, with the same image as criteo.yaml.
+# train() uses the GPU by default, so the sweep config also needs:
+#   device: {value: cpu}
+#   polars_engine: {value: cpu}
+#
+# A CPU pod has no pod volume, so EVERYTHING, including /workspace, is wiped when the
+# pod stops. Save results to W&B, or set network_volume_id.
+
+pod:
+  name: criteo-cpu
+  image: seanv507/fcn_runpod:0.2.0
+  instance_id: cpu3g-8-32  # 8 vCPUs, 32 GB RAM
+  cloud_type: SECURE
+  # The largest size for cpu3g-8 in RunPod's Flash docs (10 GB per vCPU). The limit for
+  # pods isn't documented, or whether the 33 GB image counts towards it.
+  container_disk_gb: 80
+
+env:
+  REPOS: https://github.com/seanv507/criteo_boost.git
+  WANDB_API_KEY: "{{ RUNPOD_SECRET_WANDB_API_KEY }}"
+  HF_DATASETS: seanv507/Criteo

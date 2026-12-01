@@ -3,6 +3,7 @@
 Examples:
     uv run launch.py create --preset presets/fcn.yaml --dry-run
     uv run launch.py create --preset presets/fcn.yaml --gpu "NVIDIA A40" --env HF_DATASETS=
+    uv run launch.py create --preset presets/criteo_cpu.yaml --dry-run
     uv run launch.py list
     uv run launch.py list-gpus
     uv run launch.py stop <pod_id>
@@ -23,6 +24,7 @@ POD_DEFAULTS = {
     "image": None,
     "gpu": "NVIDIA GeForce RTX 4090",
     "gpu_count": 1,
+    "instance_id": None,  # makes a CPU pod, e.g. cpu3g-8-32
     "cloud_type": None,
     "volume_gb": 50,
     "container_disk_gb": 30,
@@ -61,6 +63,10 @@ def build_pod_request(args):
     if not pod["image"]:
         sys.exit("No image given: set pod.image in the preset or pass --image")
 
+    is_cpu = pod["instance_id"] is not None
+    if is_cpu and (args.gpu or "gpu" in pod_preset):
+        sys.exit("Set either a GPU or an instance_id (CPU pod), not both")
+
     env = {k: str(v) for k, v in env.items()}
     env.update(parse_env_overrides(args.env))
     env = {k: v for k, v in env.items() if v != ""}  # --env KEY= removes a preset entry
@@ -68,14 +74,17 @@ def build_pod_request(args):
     return dict(
         name=pod["name"],
         image_name=pod["image"],
-        gpu_type_id=pod["gpu"],
+        gpu_type_id=None if is_cpu else pod["gpu"],  # None makes a CPU pod
+        instance_id=pod["instance_id"],
         gpu_count=pod["gpu_count"],
         cloud_type=pod["cloud_type"],
-        volume_in_gb=pod["volume_gb"] if not pod["network_volume_id"] else 0,
+        # CPU pods can only use a network volume. Without one, /workspace is on the
+        # container disk, which is wiped when the pod stops.
+        volume_in_gb=0 if is_cpu or pod["network_volume_id"] else pod["volume_gb"],
         container_disk_in_gb=pod["container_disk_gb"],
         network_volume_id=pod["network_volume_id"],
         data_center_id=pod["data_center_id"],
-        allowed_cuda_versions=pod["allowed_cuda_versions"],
+        allowed_cuda_versions=None if is_cpu else pod["allowed_cuda_versions"],
         ports=pod["ports"],
         volume_mount_path="/workspace",
         support_public_ip=True,
@@ -102,7 +111,8 @@ def cmd_create(args):
     runpod = connect()
     pod = runpod.create_pod(**request)
     pod_id = pod["id"]
-    print(f"Created pod {pod_id} ({request['gpu_count']}x {request['gpu_type_id']}, {request['image_name']})")
+    hardware = request["instance_id"] or f"{request['gpu_count']}x {request['gpu_type_id']}"
+    print(f"Created pod {pod_id} ({hardware}, {request['image_name']})")
     print(f"  console:  https://console.runpod.io/pods?id={pod_id}")
     print(f"  jupyter:  https://{pod_id}-8888.proxy.runpod.net")
     print(f"  ssh:      ssh {pod_id}@ssh.runpod.io  (or see 'Connect' in the console)")
@@ -141,9 +151,10 @@ def main():
     create = sub.add_parser("create", help="create a pod")
     create.add_argument("--preset", help="YAML preset with `pod` and `env` sections")
     create.add_argument("--name")
-    create.add_argument("--image", help="docker image, e.g. seanv507/fcn_runpod:0.1.1")
+    create.add_argument("--image", help="docker image, e.g. seanv507/fcn_runpod:0.2.0")
     create.add_argument("--gpu", help="GPU type id (see list-gpus)")
     create.add_argument("--gpu-count", dest="gpu_count", type=int)
+    create.add_argument("--instance-id", dest="instance_id", help="make a CPU pod of this type, e.g. cpu3g-8-32")
     create.add_argument("--cloud-type", dest="cloud_type", choices=["SECURE", "COMMUNITY", "ALL"])
     create.add_argument("--volume-gb", dest="volume_gb", type=int, help="pod volume mounted at /workspace")
     create.add_argument("--container-disk-gb", dest="container_disk_gb", type=int)

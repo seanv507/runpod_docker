@@ -1,0 +1,20 @@
+# criteo_boost (XGBoost on Criteo) on a GPU. See fcn.yaml for how presets work.
+# To run a sweep, in /workspace/code/criteo_boost (use python, not uv run):
+#   export WANDB_PROJECT=... WANDB_AGENT_RUNS=2
+#   WANDB_SWEEP_CONFIG="$(cat sweep_counts.yaml)" python criteo_functions.py
+
+pod:
+  name: criteo
+  image: seanv507/fcn_runpod:0.2.0
+  gpu: NVIDIA GeForce RTX 4090
+  gpu_count: 1
+  cloud_type: SECURE
+  volume_gb: 50
+  container_disk_gb: 30
+  # Keep in step with the CUDA version of the base image in Dockerfile.uv (cu1320)
+  allowed_cuda_versions: ["13.2"]
+
+env:
+  REPOS: https://github.com/seanv507/criteo_boost.git
+  WANDB_API_KEY: "{{ RUNPOD_SECRET_WANDB_API_KEY }}"
+  HF_DATASETS: seanv507/Criteo

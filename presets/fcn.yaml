@@ -6,13 +6,15 @@
 
 pod:
   name: fcn
-  image: seanv507/fcn_runpod:0.1.1
+  image: seanv507/fcn_runpod:0.2.0
   gpu: NVIDIA GeForce RTX 4090
   gpu_count: 1
   cloud_type: SECURE
   volume_gb: 100
   container_disk_gb: 30
-  allowed_cuda_versions: ["13.0"]  # base image is cu1300
+  # Keep in step with the CUDA version of the base image in Dockerfile.uv (cu1320).
+  # This is an exact list, so add newer versions once they're tested.
+  allowed_cuda_versions: ["13.2"]
 
 env:
   REPOS: >-
@@ -20,11 +22,10 @@ env:
     git@github.com:seanv507/FCN.git#update_fuxictr_2310
     git@github.com:seanv507/criteo_boost.git
 
-  GITHUB_SSH: "{{ RUNPOD_SECRET_github_ssh }}"
-  GITHUB_SSH_PUB: "{{ RUNPOD_SECRET_github_ssh_pub }}"
+  GITHUB_SSH: "{{ RUNPOD_SECRET_GITHUB_SSH }}"
+  GITHUB_SSH_PUB: "{{ RUNPOD_SECRET_GITHUB_SSH_PUB }}"
   HF_TOKEN: "{{ RUNPOD_SECRET_HF_TOKEN }}"
   WANDB_API_KEY: "{{ RUNPOD_SECRET_WANDB_API_KEY }}"
   HF_DATASETS: seanv507/Criteo
   EDITABLE_INSTALLS: FuxiCTR
-  PIP_PACKAGES: huggingface_hub wandb
   EXTRA_DOWNLOADS: https://borgelt.net/bin/eclat

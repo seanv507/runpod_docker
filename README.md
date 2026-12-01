@@ -10,7 +10,7 @@ A Docker image and launcher for RunPod GPU pods. The image extends RunPod's base
 - `wheel/`, `.github/workflows/xgboost-wheel.yml`: build and test a CUDA wheel of the XGBoost fork (see below).
 - `run.sh`: the container `CMD`. It starts `/start.sh` (Jupyter/SSH) in the background, then runs the env-driven setup.
 - `launch.py`: creates, lists, stops and terminates pods.
-- `presets/*.yaml`: per-project pod settings and env vars. `fcn.yaml` is the FCN/FuxiCTR Criteo setup.
+- `presets/*.yaml`: per-project pod settings and env vars. `fcn.yaml` is the FCN/FuxiCTR Criteo setup. `criteo.yaml` and `criteo_cpu.yaml` run criteo_boost on a GPU pod and a CPU pod.
 - `reference/start.sh`: a copy of the base image's `/start.sh`, for reference.
 
 ## Build and push
@@ -81,8 +81,21 @@ Each step runs only when its variable is set. Lists are space-separated.
 | `HF_DATASETS` | Hugging Face dataset ids, each downloaded to `$DATA_DIR/<name>` |
 | `WANDB_API_KEY` | `wandb login` |
 | `EXTRA_DOWNLOADS` | URLs fetched into `$CODE_DIR` with `wget` and made executable |
-| `POST_SETUP_CMD` | a final command, run with `bash -c` in `$CODE_DIR` |
+| `POST_SETUP_CMD` | a command run with `bash -c` in `$CODE_DIR` at the end of the setup |
+| `JOB_CMD` | turns on job mode (see below) |
 | `CODE_DIR`, `DATA_DIR` | defaults are `/workspace/code` and `/workspace/data` |
+
+### Job mode
+
+By default, `run.sh` starts Jupyter and SSH, and keeps the container running. A failed setup step doesn't stop it.
+
+With `JOB_CMD` set, it doesn't start Jupyter or SSH. It stops at the first setup error, or runs `JOB_CMD` with `bash -c` in `$CODE_DIR`. The container then exits with the command's exit code:
+```bash
+docker run --rm -e REPOS=https://github.com/seanv507/criteo_boost.git \
+    -e JOB_CMD='cd criteo_boost && python -m pytest -q' fcn_runpod:0.2.0
+```
+
+`JOB_CMD` doesn't run on RunPod. A pod may restart after its command exits, which would repeat the job, so `run.sh` prints an error and starts in interactive mode instead.
 
 ## Launching pods
 
@@ -93,20 +106,28 @@ export RUNPOD_API_KEY=...
 uv run launch.py create --preset presets/fcn.yaml --dry-run   # print the request only
 uv run launch.py create --preset presets/fcn.yaml
 uv run launch.py create --preset presets/fcn.yaml --gpu "NVIDIA A40" --env HF_DATASETS=   # override GPU, skip the dataset download
+uv run launch.py create --preset presets/criteo_cpu.yaml      # CPU pod
 uv run launch.py list-gpus
 uv run launch.py list
 uv run launch.py stop <pod_id>
 uv run launch.py terminate <pod_id>
 ```
 
+Keep `allowed_cuda_versions` in step with the CUDA version of the base image in `Dockerfile.uv`. It's an exact list, not a minimum.
+
+Setting `instance_id` (or `--instance-id`) makes a CPU pod, so it can't be combined with a GPU. CPU pods have no pod volume. Without a network volume, **everything, including `/workspace`, is wiped when the pod stops**. To train on one, also set `device: {value: cpu}` and `polars_engine: {value: cpu}` in the sweep config.
+
 Command-line flags override the preset's `pod` section. `--env KEY=VALUE` adds or overrides an env var, and `--env KEY=` removes it.
 
 ### Secrets
 
-Presets refer to secrets as RunPod secrets, for example `GITHUB_SSH: "{{ RUNPOD_SECRET_github_ssh }}"`, so the values never leave RunPod. Create these secrets in the RunPod console (Settings → Secrets) before you launch:
+Presets refer to secrets as RunPod secrets, for example `GITHUB_SSH: "{{ RUNPOD_SECRET_GITHUB_SSH }}"`, so the values never leave RunPod. Create these secrets in the RunPod console (Settings → Secrets) before you launch:
 
-- `github_ssh`, `github_ssh_pub`: a GitHub deploy key, or a personal SSH key with access to the repos
+- `GITHUB_SSH`, `GITHUB_SSH_PUB` (only `fcn.yaml`): a GitHub deploy key, or a personal SSH key with access to the repos
 - `WANDB_API_KEY`: a Weights & Biases API key
+- `HF_TOKEN` (only `fcn.yaml`): a Hugging Face token
+
+Use the exact names, including upper case.
 
 ## Adding a project
 
