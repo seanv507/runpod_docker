@@ -35,11 +35,15 @@ POD_DEFAULTS = {
 }
 
 
-def load_preset(path):
+def read_preset(path):
     if path is None:
-        return {}, {}
+        return {}
     with open(path) as f:
-        preset = yaml.safe_load(f) or {}
+        return yaml.safe_load(f) or {}
+
+
+def load_preset(path):
+    preset = read_preset(path)
     return preset.get("pod", {}), preset.get("env", {})
 
 

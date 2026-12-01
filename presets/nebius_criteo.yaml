@@ -1,0 +1,43 @@
+# criteo_boost (XGBoost on Criteo) on Nebius, for launch_nebius.py.
+# `nebius` holds the settings. Its `job` and `devlab` sections override the common ones.
+# `env` becomes environment variables for run.sh.
+# `env_secret` maps environment variables to SecretStash secrets (by name or ID). Create
+# them in Nebius first. The key inside each secret must match the variable name (e.g.
+# WANDB_API_KEY). RunPod's {{ RUNPOD_SECRET_... }} references don't work there.
+
+nebius:
+  name: criteo
+  image: docker.io/seanv507/fcn_runpod:0.2.0
+  disk_size: 100Gi  # the image takes about 33 GB and the dataset 2 GB
+  job:
+    # On spot, the H200 (141 GB GPU memory, 200 GB RAM) was cheaper than the L40S on
+    # 2026-12-01: $0.79/hr, or $5.40/hr on demand. Check the current price first.
+    platform: gpu-h200-sxm
+    machine: 1gpu-16vcpu-200gb
+    timeout: 6h
+    # Nebius can stop a spot Job at any time. It isn't restarted, and train() doesn't
+    # save checkpoints.
+    # No price option is set, so each launch needs --pricing-policy-id,
+    # --follow-spot-price (no price limit) or --on-demand.
+    spot: true
+  devlab:
+    # Devlabs can't use spot machines, so this is a cheaper one ($1.55/hr on demand on
+    # 2026-12-01). Not tested yet.
+    platform: gpu-l40s-a
+    machine: 1gpu-8vcpu-32gb
+    port: 8888
+
+env:
+  REPOS: https://github.com/seanv507/criteo_boost.git
+  HF_DATASETS: seanv507/Criteo
+  WANDB_PROJECT: criteo_boost_gpu_categorical
+  WANDB_AGENT_RUNS: 2
+  # Only for Jobs. It runs in /workspace/code. Use python, not uv run.
+  # A Job can succeed even if a sweep run fails, so check the runs in W&B too.
+  JOB_CMD: >-
+    cd criteo_boost &&
+    WANDB_SWEEP_CONFIG="$(cat sweep_counts.yaml)" python criteo_functions.py
+
+env_secret:
+  WANDB_API_KEY: wandb-api-key
+  JUPYTER_PASSWORD: jupyter-password  # only for Devlabs
