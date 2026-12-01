@@ -11,8 +11,8 @@ pod:
   image: seanv507/fcn_runpod:0.2.0
   instance_id: cpu3g-8-32  # 8 vCPUs, 32 GB RAM
   cloud_type: SECURE
-  # The largest size for cpu3g-8 in RunPod's Flash docs (10 GB per vCPU). The limit for
-  # pods isn't documented, or whether the 33 GB image counts towards it.
+  # The largest size for cpu3g-8 in RunPod's Flash docs (10 GB per vCPU). RunPod also
+  # accepts it for pods. The image doesn't count towards it (checked 2026-12-01).
   container_disk_gb: 80
 
 env:
