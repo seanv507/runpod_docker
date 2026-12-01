@@ -58,7 +58,8 @@ The **XGBoost wheel** workflow builds [seanv507/xgboost](https://github.com/sean
    uv run --no-project --isolated --python 3.14 --with "xgboost @ <wheel URL>" \
        wheel/smoke_test.py --device cuda --commit <full commit SHA>
    ```
-4. Put the new URL in `image/pyproject.toml`, run `uv lock` in `image/`, then build a new image tag.
+4. Put the new URL in `image/pyproject.toml` and in [criteo_boost](https://github.com/seanv507/criteo_boost)'s `pyproject.toml`. Run `uv lock` in both projects, compare the two lockfiles and test criteo_boost.
+5. Build and test a new image tag.
 
 The version includes the commit, for example `3.5.0.dev0+gff12aef2f`. Never replace a released wheel: lockfiles store its hash. To change the build without changing the fork, push a new fork commit (an empty one works).
 
